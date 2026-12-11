@@ -1,0 +1,13 @@
+version: 1
+
+vulnerabilities:
+  max_high: 0
+  max_critical: 0
+  ignore_unfixed: false
+
+evidence:
+  require_filesystem_scan: true
+  require_image_scan: true
+  require_sbom: true
+
+  

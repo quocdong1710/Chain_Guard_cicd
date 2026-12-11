@@ -1,0 +1,59 @@
+name: ChainGuard CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Manual acceptance run (negative scenarios must fail)
+        type: choice
+        options: [normal, scanner-error, policy-violation]
+        default: normal
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, scan and policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HEAD_TO_TEST: ${{ github.event.pull_request.head.sha || github.sha }}
+      SCENARIO: ${{ inputs.scenario || 'normal' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.HEAD_TO_TEST }}
+          persist-credentials: false
+
+      - name: Select fresh evidence directory
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_TO_TEST"
+          echo "EVIDENCE=$RUNNER_TEMP/chainguard-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Build, test, scan and check evidence
+        if: env.SCENARIO != 'policy-violation'
+        run: bash scripts/ci/run.sh "$EVIDENCE" "$SCENARIO"
+
+      - name: Exercise policy violation (expected failed job)
+        if: github.event_name == 'workflow_dispatch' && env.SCENARIO == 'policy-violation'
+        run: |
+          mkdir "$EVIDENCE"
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 \
+            -e PYTHONPATH=/workspace/scripts:/workspace/scripts/tests \
+            -v "$PWD:/workspace:ro" -v "$EVIDENCE:/evidence" -w /workspace \
+            python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            sh -ec 'pip install --no-cache-dir -r scripts/requirements.txt && exec python scripts/ci/policy_violation_fixture.py'
+
+      - name: Upload available evidence
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.EVIDENCE }}/
+            !${{ env.EVIDENCE }}/*.tmp
+          if-no-files-found: warn
+          retention-days: 7

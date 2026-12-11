@@ -1,0 +1,92 @@
+name: chainguard
+
+services:
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: chainguard-app:local
+    ports:
+      - "127.0.0.1:3000:3000"
+    # Mirrors the ECS task hardening: non-root, read-only root, no capabilities.
+    read_only: true
+    init: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    platform: linux/amd64
+    healthcheck:
+      test: 
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health', {signal: AbortSignal.timeout(4000)}).then(async r=>process.exit(r.status===200 && (await r.text())==='ok'?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  trivy:
+    build:
+      context: ./trivy
+      dockerfile: Dockerfile
+    profiles: ["scan"]
+    volumes:
+      - ./app:/scan:ro
+      - trivy-cache:/root/.cache/trivy
+    command: ["fs", "--exit-code", "1", "--severity", "HIGH,CRITICAL", "/scan"]
+
+  # Toolchain services. Host tools are never installed; see docs/TOOLING.md.
+  node:
+    image: node:26-alpine
+    profiles: ["tools"]
+    working_dir: /app
+    volumes:
+      - ./app:/app
+      - node-modules:/app/node_modules
+      - node-dist:/app/dist
+    entrypoint: ["node"]
+
+  npm:
+    image: node:26-alpine
+    profiles: ["tools"]
+    working_dir: /app
+    volumes:
+      - ./app:/app
+      - node-modules:/app/node_modules
+      - node-dist:/app/dist
+    entrypoint: ["npm"]
+
+  python:
+    image: python:3.13-slim
+    profiles: ["tools"]
+    working_dir: /workspace
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./:/workspace
+    entrypoint: ["python"]
+
+  terraform:
+    image: hashicorp/terraform:1.10.5
+    profiles: ["tools"]
+    working_dir: /workspace/infra
+    volumes:
+      - ./:/workspace
+    entrypoint: ["terraform"]
+
+  awscli:
+    image: amazon/aws-cli:2.39.3
+    profiles: ["tools"]
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace
+    entrypoint: ["aws"]
+
+volumes:
+  trivy-cache:
+  node-modules:
+  node-dist:

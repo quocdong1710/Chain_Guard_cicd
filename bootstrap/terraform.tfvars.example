@@ -1,0 +1,11 @@
+# Copy this file to terraform.tfvars and replace every placeholder.
+# Use IAM user or IAM role ARNs, not STS session ARNs.
+# terraform.tfvars is not ignored; it must not contain secrets.
+
+terraform_assumer_arns = [
+  "arn:aws:iam::<ACCOUNT_ID>:user/<ADMIN_USER>",
+]
+
+state_admin_arns = [
+  "arn:aws:iam::<ACCOUNT_ID>:user/<ADMIN_USER>",
+]

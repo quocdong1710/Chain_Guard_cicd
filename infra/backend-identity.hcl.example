@@ -1,0 +1,7 @@
+# Copy to backend-identity.hcl. Use the two outputs from bootstrap/.
+# No credentials belong in this file.
+bucket = "<terraform_state_bucket>"
+assume_role = {
+  role_arn     = "<terraform_backend_role_arn>"
+  session_name = "chainguard-state"
+}

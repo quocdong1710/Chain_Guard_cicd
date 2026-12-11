@@ -1,16 +1,17 @@
 # ChainGuard — Software Supply Chain Security Pipeline
 
-[![CI/CD Security Pipeline](https://github.com/my-org/chainguard/actions/workflows/build-sign.yml/badge.svg)](https://github.com/my-org/chainguard/actions/workflows/build-sign.yml)
-[![Cosign Verified](https://img.shields.io/badge/Cosign-Keyless%20Signed-green)](https://sigstore.dev)
-[![Terraform](https://img.shields.io/badge/IaC-Terraform-blue)](https://www.terraform.io)
+> **Trạng thái:** dự án đang ở **Giai đoạn 1** (bảo mật hạ tầng). Xem
+> [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) để biết phần nào đã xong.
+> Sơ đồ và mô tả pipeline dưới đây là **kiến trúc mục tiêu**; CI/CD, policy gate,
+> ký/verify và demo tấn công **chưa được triển khai**.
 
-Hệ thống CI/CD bảo mật chuỗi cung ứng phần mềm: Đảm bảo **chỉ những container image được build từ mã nguồn đã kiểm toán, quét sạch lỗ hổng, sinh SBOM, ký số bằng Cosign và xác minh danh tính thành công** mới được phép triển khai lên AWS ECS Fargate.
-
-Mọi image bị thay thế, can thiệp trái phép, chưa ký hoặc vi phạm chính sách bảo mật đều bị **chặn tuyệt đối** trước khi chạm tới môi trường runtime.
+Mục tiêu: chỉ container image được build từ mã nguồn đã kiểm toán, quét sạch lỗ
+hỏng, sinh SBOM, ký bằng Cosign và xác minh danh tính thành công mới được phép
+triển khai lên AWS ECS Fargate.
 
 ---
 
-## 1. Kiến trúc hệ thống
+## 1. Kiến trúc mục tiêu
 
 ```mermaid
 flowchart LR
@@ -32,125 +33,290 @@ flowchart LR
     Verify -- Hợp lệ --> ECS[Deploy lên AWS ECS Fargate]
 ```
 
-### Nguyên tắc cốt lõi:
-- **Tham chiếu bằng Digest:** Không bao giờ dùng Docker tag mutable để deploy. Mọi bước sau push đều dùng SHA256 digest (`repo@sha256:...`).
-- **Không dùng Static Credentials:** Toàn bộ kết nối giữa GitHub Actions và AWS đều qua OIDC STS tokens.
-- **Least Privilege:** Phân tách rõ ràng giữa `chainguard-build-role` (chỉ push ECR, ghi S3) và `chainguard-deploy-role` (chỉ đọc ECR, update ECS).
+### Nguyên tắc cốt lõi
+
+- **Tham chiếu bằng digest:** không dùng tag mutable để deploy; mọi bước sau push
+  dùng `repo@sha256:...`.
+- **Không dùng static credentials:** kết nối GitHub Actions → AWS qua OIDC STS.
+- **Least privilege:** tách `chainguard-app-github-oidc-build-role` (push ECR,
+  ghi metadata) và `chainguard-app-github-oidc-deploy-role` (đọc image/metadata,
+  cập nhật đúng ECS service).
+- **Chỉ Docker:** không cài Node, Python, Terraform, AWS CLI lên máy host. Xem
+  [docs/TOOLING.md](docs/TOOLING.md).
 
 ---
 
-## 2. Cấu trúc Repository
+## 2. Cấu trúc repository hiện có
 
-Chi tiết cấu trúc và trách nhiệm từng file được ghi lại tại [REPO_STRUCTURE.md](file:///d:/Code/chainguard/REPO_STRUCTURE.md).
-
-```
+```text
 chainguard/
 ├── .github/workflows/
-│   ├── build-sign.yml          # CI Pipeline: Build, SBOM, Scan, Policy Gate, Cosign Sign
-│   └── deploy.yml              # CD Pipeline: Cosign Verify, Deploy ECS
-├── app/                        # Ứng dụng mẫu Node.js
-│   ├── src/index.js            # HTTP Server với health check
+│   └── check-deploy-access.yml   # Kiểm tra OIDC subject và assume deploy role
+├── app/                          # Ứng dụng mẫu Node.js + TypeScript
+│   ├── src/index.ts              # HTTP server: / và /health
 │   ├── package.json
 │   ├── package-lock.json
-│   └── Dockerfile              # Multi-stage build, Non-root user
-├── infra/                      # Terraform Infrastructure as Code
-│   ├── ecr.tf                  # ECR repo (immutable tags, scan on push)
-│   ├── ecs.tf                  # ECS Cluster & Fargate Service
-│   ├── iam_oidc.tf             # GitHub OIDC Provider & 2 IAM Roles
-│   ├── s3_metadata.tf          # S3 Metadata bucket (versioning, private)
-│   ├── task-definition.json    # Task definition template cho CD
+│   ├── tsconfig.json             # Kiểm tra kiểu, không phát sinh file
+│   ├── tsconfig.build.json       # Biên dịch ra dist/
+│   ├── Dockerfile                # 2 stage: build -> runtime chỉ có dist/
+│   └── .dockerignore
+├── bootstrap/                    # S3 state bucket + role truy cập backend
+│   ├── main.tf
+│   ├── variables.tf
+│   ├── local.tf
+│   └── terraform.tfvars.example
+├── infra/                        # Hạ tầng chính
+│   ├── ecr.tf                    # ECR immutable, KMS, quét khi push
+│   ├── ecs.tf                    # ECS cluster, service, task definition
+│   ├── iam_oidc.tf               # GitHub OIDC provider + build/deploy role
+│   ├── s3_metadata.tf            # Bucket metadata + KMS
+│   ├── cloudtrail.tf             # Trail + audit bucket
+│   ├── vpc.tf                    # Subnet, route table, internet gateway
+│   ├── providers.tf              # Provider + S3 backend
 │   ├── variables.tf
 │   ├── outputs.tf
-│   └── providers.tf
-├── policy/                     # Security Policy as Code
-│   ├── policy.yaml             # Ngưỡng chấp nhận CVE, yêu cầu SBOM
-│   └── check_policy.py         # Script kiểm tra kết quả Trivy & SBOM
-├── scripts/                    # Scripts tự động hoá & Demo
-│   ├── tamper_demo.sh          # Giả lập các kịch bản tấn công
-│   └── write_metadata.py       # Xuất và đẩy release record lên S3
-├── docs/                       # Tài liệu & media demo
-├── ChainGuard.md               # Tài liệu đặc tả kỹ thuật chi tiết
-├── REPO_STRUCTURE.md           # Giải trình cấu trúc repository
-└── README.md                   # Tài liệu dự án
+│   ├── local.tf
+│   ├── backend-dev.hcl
+│   ├── terraform.tfvars
+│   └── task-definition.json      # Template tham khảo, có placeholder
+├── policy/                       # (trống — policy gate chưa triển khai)
+├── scripts/
+│   └── write_metadata.py         # Sinh JSON bằng chứng; AWS CLI upload riêng
+├── trivy/Dockerfile              # Image Trivy đã ghim phiên bản
+├── docs/TOOLING.md               # Quy tắc và lệnh chạy công cụ bằng Docker
+├── docker-compose.yaml           # App local + toolchain + scanner
+├── IMPLEMENTATION_PLAN.md
+├── ChainGuard.md                 # Đặc tả kỹ thuật (mục tiêu)
+├── REPO_STRUCTURE.md             # Mô tả thiết kế (mục tiêu, chưa khớp hoàn toàn)
+└── README.md
 ```
+
+Các file được nhắc trong [REPO_STRUCTURE.md](REPO_STRUCTURE.md) như
+`.github/workflows/build-sign.yml`, `deploy.yml`, `policy/policy.yaml`,
+`policy/check_policy.py`, `scripts/tamper_demo.sh` **chưa tồn tại**. Tài liệu đó
+mô tả thiết kế dự kiến, không phải trạng thái hiện tại.
 
 ---
 
 ## 3. Tech Stack
 
-| Thành phần | Công nghệ | Mục đích |
+| Thành phần | Công nghệ | Trạng thái |
 |---|---|---|
-| **CI/CD** | GitHub Actions | Tự động hóa pipeline CI/CD |
-| **Container Engine** | Docker Buildx | Đóng gói ứng dụng multi-stage |
-| **SBOM Generator** | Syft (Anchore) | Sinh Software Bill of Materials (SPDX JSON) |
-| **Security Scanner** | Trivy (Aqua Security) | Quét lỗ hổng dependency và container image |
-| **Artifact Signing** | Cosign (Sigstore) | Ký số keyless và đính kèm SBOM attestation |
-| **Container Registry** | AWS ECR | Lưu trữ immutable container images |
-| **Compute Runtime** | AWS ECS Fargate | Chạy ứng dụng an toàn không cần quản lý máy chủ |
-| **Authentication** | GitHub OIDC + AWS IAM | Cấp quyền động không dùng AWS Access Key tĩnh |
-| **Audit Trail** | AWS S3 | Lưu trữ Release Records có versioning |
-| **IaC** | Terraform | Quản lý toàn bộ hạ tầng đám mây |
+| **IaC** | Terraform >= 1.10 | Đã viết, chưa apply |
+| **Container Engine** | Docker / Docker Compose | Có cấu hình, chưa chạy |
+| **Runtime** | Node.js 26 (Alpine), TypeScript 6 | Build/typecheck đã chạy ngoài container |
+| **Compute** | AWS ECS Fargate | Đã viết, chưa deploy |
+| **Registry** | AWS ECR (immutable, KMS) | Đã viết, chưa apply |
+| **Authentication** | GitHub OIDC + AWS IAM | Đã viết, chưa kiểm chứng |
+| **Audit Trail** | CloudTrail + S3 | Đã viết, chưa bật |
+| **SBOM / Scan / Sign** | Syft, Trivy, Cosign | Chưa triển khai |
 
 ---
 
-## 4. Hướng dẫn cài đặt & Triển khai
+## 4. Công cụ: chỉ chạy trong Docker
 
-### Bước 1: Khởi tạo hạ tầng bằng Terraform
-```bash
-cd infra
-terraform init
-terraform plan
-terraform apply -auto-approve
-```
-Sau khi apply thành công, lấy các giá trị từ output để cấu hình GitHub Repository Variables:
-- `AWS_BUILD_ROLE_ARN`: ARN của `chainguard-build-role`
-- `AWS_DEPLOY_ROLE_ARN`: ARN của `chainguard-deploy-role`
-- `METADATA_S3_BUCKET`: Tên S3 bucket lưu metadata
-- `ECR_REGISTRY_URL`: URL của ECR registry
+Không cài bất cứ thứ gì lên máy host. Mọi lệnh dùng container đã ghim phiên bản:
 
-### Bước 2: Kiểm thử cục bộ
-Chạy ứng dụng và quét mã nguồn `app/` bằng Trivy (yêu cầu Docker):
-```bash
-docker compose up --build app
-docker compose run --build --rm trivy
-```
-Trivy tải cơ sở dữ liệu CVE lần đầu, lưu trong volume `trivy-cache`; lệnh quét trả mã lỗi 1 nếu phát hiện lỗ hổng HIGH hoặc CRITICAL. Scanner chỉ chạy khi gọi riêng, không ngăn ứng dụng khởi động.
+| Công cụ | Image |
+|---|---|
+| Node / npm | `node:26-alpine` |
+| Python | `python:3.13-slim` |
+| Terraform | `hashicorp/terraform:1.10.5` |
+| AWS CLI | `amazon/aws-cli:2.39.3` |
+| Trivy | `aquasec/trivy:0.76.1` |
 
-Kiểm tra policy gate cục bộ:
-```bash
-# Kiểm tra policy với báo cáo mẫu
-python policy/check_policy.py --trivy tests/fixtures/sample-trivy.json --sbom tests/fixtures/sample-sbom.json --policy policy/policy.yaml
-```
+Chi tiết lệnh và cách mount credential: [docs/TOOLING.md](docs/TOOLING.md).
+
+Docker Desktop Linux Engine hiện **chưa bật**, nên các bước dưới đây chưa được
+chạy trên máy này.
 
 ---
 
-## 5. Kịch bản Demo Tấn công Giả lập (Tamper Proof)
+## 5. Khởi tạo hạ tầng
 
-Sử dụng script [scripts/tamper_demo.sh](file:///d:/Code/chainguard/scripts/tamper_demo.sh) để diễn tập các kịch bản:
+Chạy tất cả lệnh từ thư mục gốc project. `docker compose` tự mount `./` vào
+`/workspace`; riêng `bootstrap` cần `--workdir`.
 
-| Kịch bản | Thao tác thực hiện | Kết quả mong đợi |
-|---|---|---|
-| **A. Luồng hợp lệ** | Push code sạch lên `main` | Build → Scan → Ký → Verify → Deploy thành công |
-| **B. Image chưa ký** | Build image bằng tay, đẩy thẳng ECR | `cosign verify` báo *no signatures found* → **Chặn deploy** |
-| **C. Ký sai danh tính** | Ký bằng tài khoản/workflow khác | Chữ ký không khớp OIDC identity regexp → **Chặn deploy** |
-| **D. Lỗ hổng CRITICAL** | Đưa package dính CVE Critical vào app | Policy Gate trả mã lỗi 1 → **Chặn ký và đẩy ECR** |
-| **E. Thiếu SBOM** | Không sinh tệp SBOM | Policy Gate trả mã lỗi 1 do thiếu SBOM bắt buộc |
+### Bước 1 — Bootstrap backend state
 
-Chạy demo:
-```bash
-bash scripts/tamper_demo.sh 1   # Chạy Kịch bản B (Image chưa ký)
-bash scripts/tamper_demo.sh 3   # Chạy Kịch bản D (CVE Critical)
+`bootstrap/` tạo S3 bucket chứa state và role chỉ có quyền đọc/ghi state. Nó
+**không** cấp quyền tạo tài nguyên AWS.
+
+```powershell
+Copy-Item bootstrap\terraform.tfvars.example bootstrap\terraform.tfvars
+# Sửa ARN trong bootstrap\terraform.tfvars trước khi chạy
+
+docker compose --profile tools run --rm --workdir /workspace/bootstrap `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" `
+  -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform init
+
+docker compose --profile tools run --rm --workdir /workspace/bootstrap `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" `
+  -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform apply
 ```
+
+Ghi lại hai output:
+
+```powershell
+docker compose --profile tools run --rm --workdir /workspace/bootstrap `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  terraform output -raw terraform_state_bucket
+
+docker compose --profile tools run --rm --workdir /workspace/bootstrap `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  terraform output -raw terraform_backend_role_arn
+```
+
+### Bước 2 — Khởi tạo backend cho `infra/`
+
+Copy `infra/backend-identity.hcl.example` thành `infra/backend-identity.hcl`;
+điền bucket và backend role ARN từ hai output trên. File này được gitignore.
+Profile truyền vào container là danh tính provisioning; danh tính này phải
+được phép `sts:AssumeRole` backend role. Chỉ backend assume role, AWS provider
+vẫn dùng profile provisioning.
+
+```powershell
+docker compose --profile tools run --rm `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" `
+  -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform init -backend-config=backend-dev.hcl `
+  -backend-config=backend-identity.hcl
+```
+
+`backend-dev.hcl` giữ `key`, `region`, `encrypt`; `use_lockfile` đã bật trong
+`providers.tf`, không lặp lại. Giá trị bucket phải truyền khi init vì backend
+block không đọc được biến Terraform.
+
+### Bước 3 — Tạo ECR trước khi có image
+
+Giữ `enable_runtime = false` và chưa đặt `app_image_digest`. Terraform tạo
+ECR, IAM, bucket, mạng và cluster; chưa tạo task definition hoặc ECS service.
+Không cần `-target` hoặc digest giả.
+
+```powershell
+docker compose --profile tools run --rm `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform plan
+
+docker compose --profile tools run --rm `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform apply
+```
+
+Sau đó build, scan, policy gate, push, ký và verify release đầu tiên.
+Pipeline này chưa được triển khai; dừng ở hạ tầng nền cho đến khi có bằng chứng
+verify đúng digest, issuer và signer identity cùng SBOM attestation.
+
+### Bước 4 — Bật runtime sau khi verify release đầu tiên
+
+Lưu `enable_runtime = true` và `app_image_digest` của release bootstrap vào
+`infra/terraform.tfvars`, rồi plan/apply. Giữ hai giá trị đó sau bootstrap.
+
+```powershell
+docker compose --profile tools run --rm `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform plan
+
+docker compose --profile tools run --rm `
+  -v "${env:USERPROFILE}\.aws:/root/.aws:ro" -e AWS_PROFILE `
+  -e AWS_REGION=ap-southeast-1 `
+  terraform apply
+```
+
+Terraform tạo revision ban đầu. Sau đó CD verify và cập nhật revision active;
+Terraform bỏ qua drift `task_definition` trên service để không rollback CD.
+Thay đổi hardening trong Terraform phải được xuất thành template mới và phát
+hành qua CD mới áp dụng lên task đang chạy. Xem [infra/README.md](infra/README.md).
+
+`prevent_destroy` trên service chặn việc vô tình đặt lại runtime về false.
+Terraform không tự verify chữ ký; quyền provisioning vẫn là đường quản trị
+đặc quyền, cần được tách khỏi quyền build/deploy thường ngày.
+
+Sau khi apply, lấy output để cấu hình GitHub Repository Variables:
+
+- `AWS_BUILD_ROLE_ARN`, `AWS_DEPLOY_ROLE_ARN`
+- `METADATA_S3_BUCKET`, `ECR_REGISTRY_URL`, `AWS_REGION`
+
+### Bước 5 — Chạy và kiểm tra cục bộ
+
+```bash
+docker compose build app
+docker compose up app
+docker compose exec app node -e "fetch('http://127.0.0.1:3000/health').then(async r=>{console.log(await r.text());process.exit(r.ok?0:1)}).catch(()=>process.exit(1))"
+```
+
+Service `app` chạy read-only, user `1000:1000`, drop toàn bộ capability — mô
+phỏng cấu hình ECS.
+
+Quét filesystem `app/`:
+
+```bash
+docker compose --profile scan run --rm trivy
+```
+
+Trivy tải cơ sở dữ liệu CVE lần đầu và lưu trong volume `trivy-cache`; lệnh trả
+mã lỗi 1 nếu có lỗ hổng HIGH/CRITICAL. Đây chưa phải bước quét image phát hành.
 
 ---
 
-## 6. Threat Model (Mô hình đe dọa)
+## 6. Trạng thái kiểm chứng
 
-### Hệ thống phòng thủ được gì:
-- **Registry Tampering:** Kẻ tấn công có quyền push ECR tự do không thể ghi đè image tag (nhờ ECR immutable tag) và không thể deploy lên production nếu không có chữ ký hợp lệ từ CI workflow.
-- **Compromised Dependencies:** Ngăn chặn các thư viện bên thứ 3 chứa CVE CRITICAL lọt vào môi trường chạy.
-- **Stale/Phantom Images:** Mọi image triển khai đều có release record lưu tại S3 để đối soát ngược về commit SHA, người phê duyệt và kết quả kiểm tra.
-- **Credential Leakage:** Không có bất kỳ AWS access key bí mật nào nằm trong GitHub Secrets.
+| Hạng mục | Trạng thái |
+|---|---|
+| `npm ci` / `typecheck` / `build` (Node 24 trên Windows) | Đã chạy, exit 0 |
+| `GET /health` khi chạy `node dist/index.js` | 200, body `ok` |
+| `docker build` image ứng dụng | **Chưa chạy** (Docker engine tắt) |
+| Container read-only / non-root | **Chưa kiểm chứng** |
+| `terraform fmt` / `init` / `validate` | Cấu hình mới **chưa chạy**; kết quả lịch sử không xác nhận bản này |
+| `terraform plan` / `apply` | Bản mới **chưa plan/apply**; plan thử lịch sử không phải deploy |
+| ECS runtime, IAM allow/deny, CloudTrail log delivery | **Chưa kiểm chứng** |
+| CI/CD, SBOM, policy gate, ký và verify | **Chưa triển khai** |
 
-### Giới hạn giải pháp:
-- ECS Fargate hiện tại không có native admission controller như EKS + Kyverno, vì vậy chốt chặn nằm ở pipeline CD. Quyền cập nhật ECS service (`ecs:UpdateService`) cần được khóa chặt chỉ cấp cho `chainguard-deploy-role`.
+Không có kết quả nào ở trên được coi là bằng chứng hệ thống đã chạy đúng trên
+AWS.
+
+---
+
+## 7. Kịch bản demo tấn công (chưa triển khai)
+
+Kế hoạch demo nằm trong `IMPLEMENTATION_PLAN.md` giai đoạn 6. Hiện chưa có
+`scripts/tamper_demo.sh`, workflow ký/verify hay policy gate, nên chưa thể chạy
+các kịch bản dưới đây:
+
+| Kịch bản | Kết quả mong đợi |
+|---|---|
+| Luồng hợp lệ | Build → Scan → Ký → Verify → Deploy |
+| Image chưa ký | `cosign verify` thất bại → chặn deploy |
+| Ký sai danh tính | Không khớp OIDC identity → chặn deploy |
+| CVE vượt ngưỡng | Policy gate exit 1 → chặn ký và push |
+| Thiếu SBOM | Policy gate fail closed |
+
+---
+
+## 8. Threat Model
+
+### Hệ thống phòng thủ được gì
+
+- **Registry tampering:** ECR immutable tag; deploy không có chữ ký hợp lệ từ CI
+  sẽ bị chặn ở pipeline CD.
+- **Compromised dependencies:** policy gate ngăn CVE vượt ngưỡng lọt vào runtime.
+- **Stale/phantom images:** release record trên S3 đối soát ngược về commit,
+  workflow run và kết quả scan.
+- **Credential leakage:** không có AWS access key trong GitHub Secrets.
+
+### Giới hạn
+
+- ECS Fargate không có native admission controller như EKS + Kyverno; chốt chặn
+  nằm ở pipeline CD, không nằm ở runtime.
+- Người có quyền AWS trực tiếp hoặc quyền sửa workflow tin cậy có thể vượt cơ
+  chế CD.
+- Mạng lab dùng public subnet + public IP để ra Internet; không phải mạng private
+  hoàn toàn và không mở inbound.

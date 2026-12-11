@@ -1,0 +1,61 @@
+name: Check deploy access
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Python and JavaScript actions execute inside this job container.
+    container: python:3.13-slim
+    environment: dev
+
+    permissions:
+      contents: read
+      id-token: write
+    # This job checks that the OIDC identity claims are correct and that the GitHub Actions runner can assume the AWS role for deployment.
+    steps:
+      - name: Inspect OIDC identity claims
+        shell: sh
+        # run 
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import base64
+          import urllib.request
+
+          url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+          url += "&audience=sts.amazonaws.com"
+
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization":
+                      "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+              },
+          )
+
+          with urllib.request.urlopen(request) as response:
+              token = json.load(response)["value"]
+
+          payload = token.split(".")[1]
+          claims = json.loads(
+              base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+          )
+
+          for key in ("iss", "aud", "sub"):
+              print(f"{key}: {claims.get(key)}")
+          PY
+
+      # Authenticate to AWS using the OIDC token and assume the role specified in the workflow variables.
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      # Verify that the assumed identity is correct by calling the AWS STS GetCallerIdentity API.
+      - name: Verify assumed identity
+        uses: docker://amazon/aws-cli:2.39.3
+        with:
+          args: sts get-caller-identity
