@@ -27,8 +27,6 @@ resource "aws_subnet" "private_subnet" {
   }
 }
 
-# Keep the unused private subnet isolated from the existing VPC main route table.
-# AWS adds local VPC routes automatically; no Internet/NAT default route is added.
 resource "aws_route_table" "private_route_table" {
   vpc_id = var.vpc_id
   route  = []

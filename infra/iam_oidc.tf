@@ -1,6 +1,6 @@
-# ==============================================================================
-# 1. GITHUB OIDC PROVIDER & TRUST POLICIES
-# ==============================================================================
+locals {
+  github_oidc_repo = "repo:${var.github_org}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}"
+}
 
 resource "aws_iam_openid_connect_provider" "github_oidc" {
   url            = "https://token.actions.githubusercontent.com"
@@ -29,7 +29,7 @@ data "aws_iam_policy_document" "policy_trust_github_build" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_org}/${var.github_repo}:ref:refs/heads/main"
+        "${local.github_oidc_repo}:ref:refs/heads/main"
       ]
     }
   }
@@ -57,7 +57,7 @@ data "aws_iam_policy_document" "policy_trust_github_deploy" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_org}/${var.github_repo}:environment:${var.environment}"
+        "${local.github_oidc_repo}:environment:${var.environment}"
       ]
     }
   }

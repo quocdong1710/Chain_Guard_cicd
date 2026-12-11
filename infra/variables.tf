@@ -28,6 +28,16 @@ variable "github_repo" {
   default     = "Chain_Guard_cicd"
 }
 
+variable "github_owner_id" {
+  type        = string
+  description = "ID số của chủ sở hữu GitHub trong OIDC subject"
+}
+
+variable "github_repo_id" {
+  type        = string
+  description = "ID số của repository GitHub trong OIDC subject"
+}
+
 variable "vpc_id" {
   type        = string
   description = "VPC ID để triển khai ECS Service"
