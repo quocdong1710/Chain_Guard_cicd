@@ -20,6 +20,27 @@ jobs:
       METADATA_S3_BUCKET: ${{vars.METADATA_S3_BUCKET}}  
 
     steps:
+      - name: Verify required rules for main
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const rules = await github.paginate('GET /repos/{owner}/{repo}/rules/branches/{branch}', {
+              ...context.repo, branch: 'main', per_page: 100
+            });
+            if (!rules.some(rule => rule.type === 'pull_request')) {
+              throw new Error('main must require a pull request before merge');
+            }
+            const githubActionsAppId = 15368;
+            const requiresCI = rules.some(rule =>
+              rule.type === 'required_status_checks' &&
+              rule.parameters.required_status_checks.some(check =>
+                check.context === 'Build, scan and policy' && check.integration_id === githubActionsAppId
+              )
+            );
+            if (!requiresCI) {
+              throw new Error('main must require "Build, scan and policy" from GitHub Actions');
+            }
+
       - name: Checkout release commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
