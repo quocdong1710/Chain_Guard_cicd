@@ -1,9 +1,6 @@
 # ChainGuard — Software Supply Chain Security Pipeline
 
-> **Trạng thái:** dự án đang ở **Giai đoạn 1** (bảo mật hạ tầng). Xem
-> [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) để biết phần nào đã xong.
-> Sơ đồ và mô tả pipeline dưới đây là **kiến trúc mục tiêu**; CI/CD, policy gate,
-> ký/verify và demo tấn công **chưa được triển khai**.
+> **Trạng thái:** [CI trên PR](.github/workflows/ci.yml) đã chạy build, test, scan, SBOM và policy gate trên GitHub. [Workflow phát hành](.github/workflows/release.yml) có trong source; chưa nghiệm thu release thật trên AWS. CD lên ECS thuộc giai đoạn 5.
 
 Mục tiêu: chỉ container image được build từ mã nguồn đã kiểm toán, quét sạch lỗ
 hỏng, sinh SBOM, ký bằng Cosign và xác minh danh tính thành công mới được phép
@@ -51,6 +48,8 @@ flowchart LR
 ```text
 chainguard/
 ├── .github/workflows/
+│   ├── ci.yml                   # Kiểm tra PR; không cấp AWS credentials
+│   ├── release.yml              # Phát hành thủ công từ main
 │   └── check-deploy-access.yml   # Kiểm tra OIDC subject và assume deploy role
 ├── app/                          # Ứng dụng mẫu Node.js + TypeScript
 │   ├── src/index.ts              # HTTP server: / và /health
@@ -79,7 +78,7 @@ chainguard/
 │   ├── backend-dev.hcl
 │   ├── terraform.tfvars
 │   └── task-definition.json      # Template tham khảo, có placeholder
-├── policy/                       # (trống — policy gate chưa triển khai)
+├── policy/                       # Ngưỡng phát hành, yêu cầu báo cáo và SPDX
 ├── scripts/
 │   └── write_metadata.py         # Sinh JSON bằng chứng; AWS CLI upload riêng
 ├── trivy/Dockerfile              # Image Trivy đã ghim phiên bản
@@ -91,10 +90,7 @@ chainguard/
 └── README.md
 ```
 
-Các file được nhắc trong [REPO_STRUCTURE.md](REPO_STRUCTURE.md) như
-`.github/workflows/build-sign.yml`, `deploy.yml`, `policy/policy.yaml`,
-`policy/check_policy.py`, `scripts/tamper_demo.sh` **chưa tồn tại**. Tài liệu đó
-mô tả thiết kế dự kiến, không phải trạng thái hiện tại.
+Policy gate nằm ở `scripts/check_policy.py`. Workflow triển khai ECS chưa có.
 
 ---
 
@@ -109,7 +105,7 @@ mô tả thiết kế dự kiến, không phải trạng thái hiện tại.
 | **Registry** | AWS ECR (immutable, KMS) | Đã viết, chưa apply |
 | **Authentication** | GitHub OIDC + AWS IAM | Đã viết, chưa kiểm chứng |
 | **Audit Trail** | CloudTrail + S3 | Đã viết, chưa bật |
-| **SBOM / Scan / Sign** | Syft, Trivy, Cosign | Chưa triển khai |
+| **SBOM / Scan / Sign** | Syft, Trivy, Cosign | CI đã kiểm chứng; ký keyless trên ECR chờ release thật |
 
 ---
 
@@ -127,8 +123,7 @@ Không cài bất cứ thứ gì lên máy host. Mọi lệnh dùng container đ
 
 Chi tiết lệnh và cách mount credential: [docs/TOOLING.md](docs/TOOLING.md).
 
-Docker Desktop Linux Engine hiện **chưa bật**, nên các bước dưới đây chưa được
-chạy trên máy này.
+Để chạy lại trên máy Windows, bật Docker Desktop với Linux Engine.
 
 ---
 
@@ -273,23 +268,33 @@ mã lỗi 1 nếu có lỗ hổng HIGH/CRITICAL. Đây chưa phải bước qué
 |---|---|
 | `npm ci` / `typecheck` / `build` (Node 24 trên Windows) | Đã chạy, exit 0 |
 | `GET /health` khi chạy `node dist/index.js` | 200, body `ok` |
-| `docker build` image ứng dụng | **Chưa chạy** (Docker engine tắt) |
-| Container read-only / non-root | **Chưa kiểm chứng** |
+| `docker build` image ứng dụng | Đã chạy local và trong CI trên GitHub |
+| Container read-only / non-root | Đã chạy smoke test với `--read-only`, UID/GID 1000 và bỏ toàn bộ capability |
 | `terraform fmt` / `init` / `validate` | Cấu hình mới **chưa chạy**; kết quả lịch sử không xác nhận bản này |
 | `terraform plan` / `apply` | Bản mới **chưa plan/apply**; plan thử lịch sử không phải deploy |
 | ECS runtime, IAM allow/deny, CloudTrail log delivery | **Chưa kiểm chứng** |
-| CI/CD, SBOM, policy gate, ký và verify | **Chưa triển khai** |
+| CI, SBOM và policy gate | Đã chạy trên GitHub; hai tình huống lỗi bị chặn đúng bước |
+| Ký/verify trên ECR và metadata versioned trên S3 | Có workflow; chưa nghiệm thu end-to-end |
 
 Không có kết quả nào ở trên được coi là bằng chứng hệ thống đã chạy đúng trên
-AWS.
+AWS cho một release cụ thể.
+
+### Phát hành từ `main` (giai đoạn 4)
+
+1. Hoàn thành P3-29: bảo vệ `main`, yêu cầu PR và status check **Build, scan and policy**. Khi chưa bật, workflow release dừng trước khi build hoặc lấy AWS credentials.
+2. Cần hạ tầng foundation, chưa cần ECS service. Đặt GitHub **repository variables**: `AWS_REGION`, `AWS_BUILD_ROLE_ARN` (output `build_role_arn`), `ECR_REGISTRY_URL` (output `ecr_repository_url`, gồm cả tên repository, **không** có `https://`), `METADATA_S3_BUCKET` (output `metadata_s3_bucket`). ECR dùng immutable tags; bucket metadata bật versioning. Build job không dùng GitHub Environment, để OIDC subject vẫn là nhánh `main`.
+3. Sau khi merge workflow, chọn **Actions → ChainGuard release → Run workflow → main**. `scripts/ci/run.sh` kiểm tra lại đúng SHA và giữ `image.tar`. Chỉ khi policy đạt, `scripts/release/publish.sh` mới load archive, push tag `release-<sha>-<run_id>-<attempt>` và đối chiếu digest của manifest ECR cùng config digest trong archive. Không tái sử dụng artifact từ PR.
+4. Cosign **3.1.6** ký keyless và attest `spdxjson` theo digest, dùng bundle/referrers OCI. Verifier yêu cầu issuer `https://token.actions.githubusercontent.com` và identity `https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/heads/main`. Chữ ký có annotation `release` riêng cho lượt chạy. Một digest có thể có nhiều attestation hợp lệ: kiểm cả subject và nội dung SPDX đúng của lượt chạy. Phiên bản Cosign/Python được pin bằng digest trong `scripts/release/Dockerfile`; AWS CLI 2.39.3 trong `publish.sh`; các Actions pin theo commit SHA trong workflow.
+5. AWS CLI ghi `sbom/<tag>.spdx.json` trước, `releases/<tag>.json` sau, dùng SHA-256 và điều kiện không ghi đè. `scripts/write_metadata.py` xác nhận checksum và version ID từ S3. Xem **job summary** hoặc artifact `release-<run_id>-<attempt>/cd-input.json` để lấy **bucket, key, version ID, SHA-256 của metadata và image URI theo digest**. Metadata trỏ tới đúng version của SBOM; version của chính metadata chỉ có sau thao tác put, nên nằm ở `cd-input.json`. CD cần đọc theo version, đối chiếu SHA-256, rồi tự verify chữ ký/attestation với identity/issuer nêu trên.
+
+Nếu lỗi sau push, tag ECR có thể đã tồn tại; nếu lỗi sau put SBOM, S3 có thể đã có SBOM. Không dùng riêng việc tồn tại tag/object làm bằng chứng release đạt. Chỉ bàn giao lượt chạy thành công có `cd-input.json`. Chọn **Re-run all jobs** để tạo tag/key mới và chạy lại gate, không xóa tag cũ hoặc đổi ECR thành mutable. Nghiệm thu yêu cầu **hai lượt trên ECR immutable thật**, kiểm tra metadata/SBOM theo version và CloudTrail data events. Test registry local không thay thế bước này.
 
 ---
 
 ## 7. Kịch bản demo tấn công (chưa triển khai)
 
 Kế hoạch demo nằm trong `IMPLEMENTATION_PLAN.md` giai đoạn 6. Hiện chưa có
-`scripts/tamper_demo.sh`, workflow ký/verify hay policy gate, nên chưa thể chạy
-các kịch bản dưới đây:
+`scripts/tamper_demo.sh` để tự động chạy đầy đủ các kịch bản dưới đây:
 
 | Kịch bản | Kết quả mong đợi |
 |---|---|

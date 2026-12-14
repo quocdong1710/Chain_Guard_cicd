@@ -1,0 +1,58 @@
+name: ChainGuard Release
+
+on: 
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    
+    env:
+      AWS_REGION: ${{vars.AWS_REGION}}
+      ECR_REGISTRY_URL: ${{vars.ECR_REGISTRY_URL}}
+      METADATA_S3_BUCKET: ${{vars.METADATA_S3_BUCKET}}  
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build, test, scan and check policy
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+          out="$RUNNER_TEMP/release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "EVIDENCE=$out" >> "$GITHUB_ENV"
+
+          bash scripts/ci/run.sh "$out"
+
+      - name: Assume AWS build role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with: 
+          role-to-assume: ${{vars.AWS_BUILD_ROLE_ARN}}
+          aws-region: ${{vars.AWS_REGION}}
+          role-session-name: release-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Publish and verify release 
+        run: bash scripts/release/publish.sh "$EVIDENCE"
+
+      - name: Save release evidence
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-${{github.run_id}}-${{github.run_attempt}}
+          path: |
+            ${{ env.EVIDENCE }}/
+            !${{ env.EVIDENCE }}/image.tar
+            !${{ env.EVIDENCE }}/*.tmp
+          if-no-files-found: warn
+          retention-days: 7

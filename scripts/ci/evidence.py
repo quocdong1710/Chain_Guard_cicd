@@ -102,7 +102,7 @@ def coverage(build_record):
     require(musl <= inventory, "SPDX lacks the image's musl version")
     require(any(name == "node" and version for name, version in inventory), "SPDX lacks the Node runtime")
     require(all(name != "npm" for name, _ in inventory), "runtime SPDX contains npm")
-    return {"locked_npm": sorted(expected), "image_os_target": os_targets[0]["Target"],
+    return {"locked_npm": [list(item) for item in sorted(expected)], "image_os_target": os_targets[0]["Target"],
             "os_package_count": len(packages), "node_package_count": len(node_packages),
             "spdx_packages": len(sbom["packages"])}
 
