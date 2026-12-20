@@ -28,6 +28,16 @@ output "ecs_service_name" {
   value       = var.enable_runtime ? aws_ecs_service.ecs_service[0].name : null
 }
 
+output "task_definition_arn" {
+  description = "Revision template Terraform cho ECS_TASK_DEFINITION_ARN; cập nhật biến GitHub khi template đổi."
+  value       = var.enable_runtime ? aws_ecs_task_definition.ecs_task[0].arn : null
+}
+
+output "ecs_execution_role_arn" {
+  description = "Execution role được CD đối chiếu qua ECS_EXECUTION_ROLE_ARN."
+  value       = aws_iam_role.ecs_task_execution_role.arn
+}
+
 output "task_definition_template" {
   description = "Xuất JSON này cho CD để dùng đúng execution role, image và logs của môi trường."
   value = var.enable_runtime ? jsonencode({
@@ -43,6 +53,6 @@ output "task_definition_template" {
       cpuArchitecture       = aws_ecs_task_definition.ecs_task[0].runtime_platform[0].cpu_architecture
     }
     # Danh sách container bên trong task
-    containerDefinitions    = jsondecode(aws_ecs_task_definition.ecs_task[0].container_definitions)
+    containerDefinitions = jsondecode(aws_ecs_task_definition.ecs_task[0].container_definitions)
   }) : null
 }

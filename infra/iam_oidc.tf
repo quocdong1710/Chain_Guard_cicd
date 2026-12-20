@@ -168,6 +168,34 @@ resource "aws_iam_policy" "github_oidc_deploy_policy" {
         Resource = "*"
       },
       {
+        Sid      = "ListServiceTasks"
+        Effect   = "Allow"
+        Action   = ["ecs:ListTasks"]
+        Resource = "*"
+        Condition = {
+          ArnEquals = {
+            "ecs:cluster" = aws_ecs_cluster.ecs_cluster.arn
+          }
+        }
+      },
+      {
+        Sid      = "ReadRunningTasks"
+        Effect   = "Allow"
+        Action   = ["ecs:DescribeTasks"]
+        Resource = "${replace(aws_ecs_cluster.ecs_cluster.arn, ":cluster/", ":task/")}/*"
+        Condition = {
+          ArnEquals = {
+            "ecs:cluster" = aws_ecs_cluster.ecs_cluster.arn
+          }
+        }
+      },
+      {
+        Sid      = "ReadApplicationLogs"
+        Effect   = "Allow"
+        Action   = ["logs:GetLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.ecs_task_log_group.arn}:log-stream:*"
+      },
+      {
         Sid      = "ReadImageForVerification"
         Effect   = "Allow"
         Action   = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage", "ecr:DescribeImages"]

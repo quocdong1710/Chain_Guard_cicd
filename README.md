@@ -1,6 +1,6 @@
 # ChainGuard — Software Supply Chain Security Pipeline
 
-> **Trạng thái:** [CI trên PR](.github/workflows/ci.yml) đã chạy build, test, scan, SBOM và policy gate trên GitHub. [Workflow phát hành](.github/workflows/release.yml) có trong source; chưa nghiệm thu release thật trên AWS. CD lên ECS thuộc giai đoạn 5.
+> **Trạng thái:** [CI trên PR](.github/workflows/ci.yml) đã chạy build, test, scan, SBOM và policy gate trên GitHub. Phase 4 đã nghiệm thu 19/19 ca, gồm [release thật trên AWS](https://github.com/quocdong1710/Chain_Guard_cicd/actions/runs/49747141873/attempts/1). Phase 5 đã kiểm thử CD local; rollout ECS chưa nghiệm thu.
 
 Mục tiêu: chỉ container image được build từ mã nguồn đã kiểm toán, quét sạch lỗ
 hỏng, sinh SBOM, ký bằng Cosign và xác minh danh tính thành công mới được phép
@@ -290,6 +290,17 @@ AWS cho một release cụ thể.
 Nếu lỗi sau push, tag ECR có thể đã tồn tại; nếu lỗi sau put SBOM, S3 có thể đã có SBOM. Không dùng riêng việc tồn tại tag/object làm bằng chứng release đạt. Chỉ bàn giao lượt chạy thành công có `cd-input.json`. Chọn **Re-run all jobs** để tạo tag/key mới và chạy lại gate, không xóa tag cũ hoặc đổi ECR thành mutable. Nghiệm thu yêu cầu **hai lượt trên ECR immutable thật**, kiểm tra metadata/SBOM theo version và CloudTrail data events. Test registry local không thay thế bước này.
 
 ---
+
+### Triển khai lên ECS (giai đoạn 5)
+
+Workflow `.github/workflows/deploy.yml` nhận `cd-input.json` từ release thành công,
+dùng Environment `dev` và deploy role riêng để xác minh lại chữ ký/SBOM trước khi
+cập nhật ECS bằng digest. Có chế độ `verify_only` cho release đầu tiên trước bootstrap.
+
+Chạy [ChainGuard Deploy](.github/workflows/deploy.yml) từ `main`, dán receipt vào
+`cd_input` và giữ `verify_only=true` để kiểm tra release mà không cập nhật ECS.
+Chỉ chọn `verify_only=false` sau khi service đã được bootstrap và cấu hình đủ
+cluster, service, ARN revision template và execution role.
 
 ## 7. Kịch bản demo tấn công (chưa triển khai)
 

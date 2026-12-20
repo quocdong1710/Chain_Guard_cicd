@@ -107,12 +107,13 @@ def verify_output(signatures, envelopes, image, context, sbom):
     raise ValueError("no verified attestation matches both the image and the scanned SBOM")
 
 
-def cosign_verify(image, context):
+def cosign_verify(image, context, out=None):
     # Identity is enforced by the verifier itself, not inferred from an annotation.
+    out = evidence.OUT if out is None else out
     cert = ["--certificate-identity", context["signer"], "--certificate-oidc-issuer", ISSUER]
     for filename, command in (("signature.json", ["verify"]), ("attestations.jsonl", ["verify-attestation", "--type", "spdxjson"])):
         output = subprocess.check_output(["cosign", *command, *cert, image])
-        (evidence.OUT / filename).write_bytes(output)
+        (out / filename).write_bytes(output)
 
 
 def s3_version(response, file):

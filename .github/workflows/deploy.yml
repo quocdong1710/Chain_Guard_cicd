@@ -1,0 +1,68 @@
+name: ChainGuard Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      cd_input:
+        description: "Paste the complete cd-input.json from a successful release"
+        required: true
+        type: string
+      verify_only:
+        description: "Verify release without changing ECS (use before first runtime bootstrap)"
+        required: true
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: chainguard-deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: dev
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REGISTRY_URL: ${{ vars.ECR_REGISTRY_URL }}
+      METADATA_S3_BUCKET: ${{ vars.METADATA_S3_BUCKET }}
+      ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+      ECS_SERVICE_NAME: ${{ vars.ECS_SERVICE_NAME }}
+      ECS_TASK_DEFINITION_ARN: ${{ vars.ECS_TASK_DEFINITION_ARN }}
+      ECS_EXECUTION_ROLE_ARN: ${{ vars.ECS_EXECUTION_ROLE_ARN }}
+      CD_INPUT: ${{ inputs.cd_input }}
+      VERIFY_ONLY: ${{ inputs.verify_only }}
+    steps:
+      - name: Checkout trusted deployment code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Assume AWS deploy role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify release and deploy
+        run: |
+          out="$RUNNER_TEMP/deploy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "EVIDENCE=$out" >> "$GITHUB_ENV"
+          bash scripts/deploy/run.sh "$out"
+
+      - name: Save deployment evidence
+        if: always() && env.EVIDENCE != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}/
+          if-no-files-found: warn
+          retention-days: 7
