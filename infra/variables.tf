@@ -65,7 +65,7 @@ variable "availability_zone" {
 variable "enable_runtime" {
   description = "Bật ECS service sau khi release đầu tiên đã được verify; giữ true sau khi bật."
   type        = bool
-  default     = false
+  default     = true
   nullable    = false
 }
 
