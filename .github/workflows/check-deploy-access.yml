@@ -2,12 +2,17 @@ name: Check deploy access
 
 on:
   workflow_dispatch:
+    inputs:
+      check_runtime:
+        description: Read the running bootstrap task and its log stream
+        type: boolean
+        default: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
     # Python and JavaScript actions execute inside this job container.
-    container: python:3.13-slim
+    container: python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
     environment: dev
 
     permissions:
@@ -56,6 +61,23 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       # Verify that the assumed identity is correct by calling the AWS STS GetCallerIdentity API.
       - name: Verify assumed identity
-        uses: docker://amazon/aws-cli:2.39.3
+        uses: docker://amazon/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f
         with:
           args: sts get-caller-identity
+
+      - name: Checkout runtime check
+        if: inputs.check_runtime
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Read service, task and application logs
+        if: inputs.check_runtime
+        uses: docker://amazon/aws-cli:2.39.3@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f
+        env:
+          ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+          ECS_SERVICE_NAME: ${{ vars.ECS_SERVICE_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        with:
+          entrypoint: /bin/sh
+          args: scripts/deploy/check-access.sh
